@@ -118,5 +118,15 @@ where code changed:
 - `--for` could run for a whole extra interval. The last wait is now cut short, with one more look at the end.
 - A watch lost its results when the database file disappeared. Now it prints them and ends with 2.
 
-Test run after these changes, macOS, Python 3.12.14: `35 passed in 6.60s`. The earlier Linux and Python 3.10
-and 3.14 results in section 4 are from before them.
+Results after these changes. The numbers in section 4 are from before them.
+
+```text
+macOS, Python 3.10.21   35 passed in 6.56s
+macOS, Python 3.12.14   35 passed in 6.60s
+macOS, Python 3.14.7    35 passed in 7.42s
+Linux                   not run yet on this version
+```
+
+The reviewer's random test was run again on macOS: four connections run random statements, and after each one
+the answer of lockwho is compared with what SQLite lets a fifth connection do. 480 steps, no difference. In 42
+cases every named process was told to roll back, and each time the database was free afterwards.
