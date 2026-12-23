@@ -16,12 +16,14 @@
 - **Containers and virtual machines.** Linux does not give the ID of a process outside your own
   process namespace. Run lockwho in the same container as the app, or on the host. On macOS, a
   process inside a Linux virtual machine is not visible.
-- **Open-file-description locks.** Some builds of SQLite use these. They belong to no process. On Linux
+- **Open-file-description locks.** They belong to no process. Some programs move SQLite
+  onto them, for example [oh-my-pi](https://github.com/can1357/oh-my-pi/blob/main/crates/natives/src/held_files/mod.rs)
+  on Linux. On Linux
   lockwho finds the holder through `/proc/<pid>/fdinfo`, which you can read for your own processes,
   or all with `sudo`. On macOS the lock is reported without a process. `lsof shop.db` then shows who
   has the file open.
-- **Another user's process on Linux.** On file systems such as btrfs and overlayfs, `/proc/locks` can
-  show another device number than the file has. Several readers of another user can then be reported as one.
+- **Another user's process on Linux.** On some file systems, such as btrfs, `/proc/locks` can show
+  another device number than the file has. Several readers of another user can then be reported as one.
   Use `sudo`.
 - **Network file systems.** The process ID can belong to another machine.
 - **Other lock methods.** SQLite can be opened with `unix-dotfile`, `unix-none` or a custom VFS. Their

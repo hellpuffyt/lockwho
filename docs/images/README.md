@@ -9,6 +9,8 @@ python tools/screenshots.py
 ```
 
 It needs macOS, because it uses the system font Menlo, and a `sqlite3` command.
+The pictures in this repository were made with Python 3.12 from `uv`. Homebrew's Python shows its long
+installation path in the command line instead of `python`.
 
 | Picture | Started first | Command in the picture |
 |---|---|---|

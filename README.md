@@ -105,6 +105,10 @@ Checked on 23 December 2026.
 | `lsof`, `fuser`, [HogWatch](https://github.com/TheLastSheep/hogwatch) | List processes that have a file open | A process can have the database open and hold no lock. |
 | [sqlite-wal-doctor](https://github.com/agentscope-ai-java/sqlite-wal-doctor) | Checks a database file and its settings for lock and WAL risks | Does not name a process. Useful after lockwho, to prevent the next one. |
 
+Some projects carry a probe of their own, for example the benchmark monitor in
+[lcm-x](https://github.com/electricsheephq/lcm-x/blob/main/bench/instruments/busy_bar/monitor.py). These are not
+packaged for others.
+
 ## Tests
 
 ```sh
