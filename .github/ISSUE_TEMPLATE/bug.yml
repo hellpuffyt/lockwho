@@ -1,0 +1,24 @@
+name: Wrong or missing holder
+description: lockwho named the wrong process, missed one, or failed
+labels: [bug]
+body:
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of lockwho --json
+      description: Remove passwords and private paths from the command lines first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Which process should it have named, and how do you know?
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system, file system, container or not, and how your app opens SQLite.
+    validations:
+      required: true
