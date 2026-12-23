@@ -45,7 +45,7 @@ DMS    first (31225, 'R', 128, 1)
 ```
 
 After that writer commits, SHARED and DMS stay. So a tool that reports every lock would call each idle WAL
-connection a culprit. They are left out.
+connection a culprit. They are listed apart, as idle (see section 6).
 
 ## 3. Decisions
 
@@ -103,3 +103,20 @@ which was not measured.
   process as a reader. There is a test for this, and `docs/limits.md` says what it means.
 - The computer went to sleep during one watch. The duration stayed at 2.9 s while the clock moved ten
   minutes, because the timer stops during sleep. "At least" is still true.
+
+## 6. Independent review
+
+Somebody who did not write the code tried to break it. Each finding was reproduced and then fixed, with a test
+where code changed:
+
+- Idle WAL connections were said to be harmless. They block `PRAGMA journal_mode=DELETE`, while lockwho said
+  "no lock held". Now they are listed as idle.
+- A lock without a process ID was dropped if a named process held the same kind of lock. So an unnamed reader
+  could be hidden by a normal one. Now it is dropped only if `fdinfo` gave its owner.
+- A blocking checkpoint was called a write transaction. Now it has its own text.
+- Two odd inputs crashed Python with exit code 1, which means "locked". Every failure now ends with 2.
+- `--for` could run for a whole extra interval. The last wait is now cut short, with one more look at the end.
+- A watch lost its results when the database file disappeared. Now it prints them and ends with 2.
+
+Test run after these changes, macOS, Python 3.12.14: `35 passed in 6.60s`. The earlier Linux and Python 3.10
+and 3.14 results in section 4 are from before them.

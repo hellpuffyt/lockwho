@@ -16,4 +16,4 @@ installation path in the command line instead of `python`.
 |---|---|---|
 | `writer-*.png`, `social-preview.png` | `python worker.py shop.db` | `sqlite3 shop.db "INSERT INTO orders VALUES ('milk')"`, then `lockwho shop.db` |
 | `readers-*.png` | `python worker.py shop.db 0 delete`, then `python report.py shop.db` twice | the same |
-| `watch-*.png` | `python worker.py shop.db 3 wal` | `lockwho --watch --for 4 shop.db` |
+| `watch-*.png` | `python worker.py shop.db 3` | `lockwho --watch --for 4 shop.db` |

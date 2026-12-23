@@ -111,7 +111,7 @@ def main():
     with running("python report.py shop.db", "python report.py shop.db"):
         shots["readers"] = [*capture(insert), "", *capture("lockwho shop.db")]
 
-    with running("python worker.py shop.db 3 wal"):
+    with running("python worker.py shop.db 3"):
         shots["watch"] = capture("lockwho --watch --for 4 shop.db")
 
     for name, lines in shots.items():

@@ -4,7 +4,7 @@ Your app says `database is locked`, and SQLite does not say who has the lock.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/writer-dark.png">
-  <img src="docs/images/writer-light.png" width="678" alt="An INSERT fails with: database is locked. Then lockwho shop.db prints: locked by 1 process, WAL-WRITE, pid 77452, python worker.py shop.db, in a write transaction; blocks other writers, not readers.">
+  <img src="docs/images/writer-light.png" width="677" alt="An INSERT fails with: database is locked. Then lockwho shop.db prints: locked by 1 process, WAL-WRITE, pid 1871, python worker.py shop.db, in a write transaction; blocks other writers, not readers.">
 </picture>
 
 lockwho names the process holding your SQLite lock, what kind of lock it is and, while it watches,
@@ -45,7 +45,7 @@ lockwho --watch shop.db
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/watch-dark.png">
-  <img src="docs/images/watch-light.png" width="796" alt="lockwho --watch --for 4 shop.db prints when a WAL-WRITE and a WAL-READ lock of pid 77465, python worker.py, were seen, and three seconds later that both were released, held at least 2.9 s, 27 checks.">
+  <img src="docs/images/watch-light.png" width="635" alt="lockwho --watch --for 4 shop.db prints when a WAL-WRITE and a WAL-READ lock of pid 1926, python worker.py, were seen, and three seconds later that both are gone, held at least 2.9 s.">
 </picture>
 
 The holder is not always a writer. Without WAL, a commit has to wait for every reader, so lockwho
@@ -53,7 +53,7 @@ lists all of them:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readers-dark.png">
-  <img src="docs/images/readers-light.png" width="678" alt="An INSERT fails with: database is locked. lockwho shop.db prints: rollback journal, locked by 2 processes, both SHARED, both python report.py shop.db, reading; no writer can commit until it finishes.">
+  <img src="docs/images/readers-light.png" width="592" alt="An INSERT fails with: database is locked. lockwho shop.db prints: rollback journal, locked by 2 processes, both SHARED, both python report.py shop.db, reading; no writer can commit until it finishes.">
 </picture>
 
 | Option | Meaning |
@@ -65,7 +65,7 @@ lists all of them:
 
 | Exit code | Meaning |
 |---|---|
-| 0 | No lock was seen. |
+| 0 | No transaction was seen holding a lock. There can still be idle WAL connections. |
 | 1 | At least one lock was seen. |
 | 2 | The question could not be answered: no such file, not a SQLite database, no permission. |
 
@@ -77,7 +77,12 @@ it. That call names one holder only, so lockwho then collects the rest: on macOS
 process in turn (`F_GETLKPID`), and on Linux it reads `/proc/locks` and `/proc/<pid>/fdinfo`. Then
 it translates byte positions into SQLite's lock names. [docs/locks.md](docs/locks.md) explains each.
 
-An idle WAL connection also holds two locks. They do not cause the error, so they are left out.
+An idle WAL connection also holds two locks. They do not block reads or writes, so it is not reported as
+a holder. They do block a change of journal mode and `PRAGMA locking_mode=EXCLUSIVE`, so one look lists
+idle connections separately when nothing else holds a lock.
+
+The full command line of each process is printed. It can contain passwords or private paths: look before
+you share the output.
 
 ## What it does not do
 
@@ -88,7 +93,7 @@ An idle WAL connection also holds two locks. They do not cause the error, so the
 - **It names a process, not a thread, connection or SQL statement.**
 - **It may not see across containers, virtual machines and network drives.** The holder there can be
   unnamed or missing.
-- **"No lock held" does not mean "no problem".** One cause of the error leaves no lock to find: a WAL
+- **"No transaction holds a lock" does not mean "no problem".** One cause of the error leaves no lock to find: a WAL
   transaction that reads first and writes later (`SQLITE_BUSY_SNAPSHOT`).
 
 [docs/limits.md](docs/limits.md) has the details and what to do in each case.

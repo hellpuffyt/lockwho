@@ -20,17 +20,19 @@ One object on one line. Shown here on several lines:
       "locks": ["WAL-WRITE", "WAL-READ"],
       "blocks": ["checkpoints", "writes"]
     }
-  ]
+  ],
+  "idle": []
 }
 ```
 
 | Field | Values |
 |---|---|
 | `journal` | `wal` or `rollback` |
-| `pid` | a number, or `null` if the kernel does not say |
+| `pid` | a number, or `null` for one or more holders that the kernel does not name |
 | `command` | the full command line, or `null` if it cannot be read |
 | `locks` | names from [locks.md](locks.md), strongest first |
 | `blocks` | any of `reads`, `writes`, `commits`, `checkpoints` |
+| `idle` | other processes with an open WAL connection, each with `pid` and `command`. They block only a change of journal mode and exclusive locking mode |
 
 ## Watching
 

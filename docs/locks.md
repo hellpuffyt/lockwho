@@ -30,8 +30,15 @@ A long `WAL-READ` also makes the WAL file grow, because it cannot be reset while
 `EXCLUSIVE` in WAL mode usually means `PRAGMA locking_mode=EXCLUSIVE`. That connection keeps the lock
 until it closes, not only during a transaction.
 
+`WAL-WRITE` together with `WAL-CHECKPOINT` in one process means a checkpoint of the kind `FULL`, `RESTART`
+or `TRUNCATE`, not a write transaction. It blocks writers while it waits for readers. If a `WAL-READ`
+process is listed too, that reader is probably the cause. (A program that writes and runs a separate
+checkpoint in two threads looks the same.)
+
 Every WAL connection, even an idle one, holds a shared lock on the database file and on byte 128 of
-the `-shm` file. These are left out of the report.
+the `-shm` file. These do not block reads or writes. They do block `PRAGMA journal_mode=DELETE` and a
+connection that uses `PRAGMA locking_mode=EXCLUSIVE`. lockwho lists such processes as idle connections, not
+as holders.
 
 ## Common causes
 
