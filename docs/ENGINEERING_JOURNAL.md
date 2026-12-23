@@ -72,6 +72,15 @@ macOS, 29 tests, with Python 3.10.21, 3.12.14 and 3.14.7:
 29 passed in 4.98s
 ```
 
+Linux 6.8, Alpine 3.20 container, Python 3.12.13. Root can read every file, so the test for an unreadable
+file is skipped there:
+
+```text
+overlayfs, root     28 passed, 1 skipped in 4.05s
+tmpfs, root         28 passed, 1 skipped in 3.87s
+overlayfs, nobody   29 passed in 4.09s
+```
+
 Do the tests notice broken code? Four deliberate faults were put in, one at a time:
 
 | Fault | Result |
@@ -81,7 +90,9 @@ Do the tests notice broken code? Four deliberate faults were put in, one at a ti
 | Add 5 seconds to a duration | 3 failed |
 | Leave out a second kind of query | 0 failed. The query had no use there and was removed. It came back later for one purpose: to skip shared locks on a WAL database file, which saves asking about every process |
 
-Time for one look on an Apple silicon Mac, mean of 100: 3.3 ms with a lock held, 0.1 ms without.
+Time for one look on an Apple silicon Mac, mean of 100: 3.3 ms with a lock held, 0.1 ms without. In that
+container with only a few processes, 0.3 ms with a lock held. A Linux machine with many processes will need longer,
+which was not measured.
 
 ## 5. Found on the way
 
