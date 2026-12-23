@@ -24,6 +24,7 @@ class Lock(NamedTuple):
     exclusive: bool
     start: int
     end: int  # last byte, inclusive
+    ofd: bool = False  # belongs to an open file description, so the kernel gives no process ID
 
     def covers(self, start: int, length: int) -> bool:
         return self.start < start + length and start <= self.end
@@ -54,19 +55,17 @@ def locks_on(path: str, regions: Sequence[tuple[int, int]], shared: bool = True)
         first = [lock for region in regions if (lock := _query(fd, *region, kind))]
         if not first:
             return []
-        found = set(_all_macos(fd, regions, kind) if MACOS else _all_linux(os.fstat(fd)))
+        found = {*first, *(_all_macos(fd, regions, kind) if MACOS else _all_linux(os.fstat(fd)))}
     finally:
         os.close(fd)
-    for lock in first:
-        # F_GETLK names one holder only. Keep an unnamed one only if no named lock explains it.
-        if lock.pid or not any(
-            other.pid and other.exclusive == lock.exclusive and other.covers(lock.start, 1) for other in found
-        ):
-            found.add(lock)
+    # An unnamed lock is explained only by an OFD lock whose holder fdinfo gave us, never by a normal lock.
+    owned = [lock for lock in found if lock.ofd and lock.pid]
     return [
         lock
         for lock in found
-        if (shared or lock.exclusive) and any(lock.covers(*region) for region in regions)
+        if (shared or lock.exclusive)
+        and any(lock.covers(*region) for region in regions)
+        and (lock.pid or not any(o.exclusive == lock.exclusive and o.covers(lock.start, 1) for o in owned))
     ]
 
 
@@ -113,11 +112,11 @@ def parse_proc_lock(line: str, device: str | None = None) -> Lock | None:
     fields = line.split()
     if len(fields) != 8 or fields[1] not in ("POSIX", "OFDLCK"):  # 9 fields: `->` marks a waiting process
         return None
-    _, _, _, mode, pid, file, start, end = fields
-    if device and (file != device or int(pid) <= 0):
+    _, kind, _, mode, pid, file, start, end = fields
+    if device and file != device:
         return None
     last = sys.maxsize if end == "EOF" else int(end)
-    return Lock(int(pid) if int(pid) > 0 else None, mode == "WRITE", int(start), last)
+    return Lock(int(pid) if int(pid) > 0 else None, mode == "WRITE", int(start), last, kind == "OFDLCK")
 
 
 def command_line(pid: int) -> str | None:

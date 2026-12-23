@@ -21,7 +21,7 @@ DEVICE = "fe:01:2049"
         ("1: -> POSIX  ADVISORY  WRITE 813 fe:01:2049 120 120", None),  # waiting, not holding
         ("4: POSIX  ADVISORY  WRITE 9 fe:01:20490 0 EOF", None),  # another file
         ("5: FLOCK  ADVISORY  WRITE 9 fe:01:2049 0 EOF", None),  # SQLite does not use flock here
-        ("6: OFDLCK ADVISORY  WRITE -1 fe:01:2049 120 120", None),  # no process: fdinfo has it
+        ("6: OFDLCK ADVISORY  WRITE -1 fe:01:2049 120 120", Lock(None, True, 120, 120, True)),
     ],
 )
 def test_parse(line, expected):
@@ -29,4 +29,6 @@ def test_parse(line, expected):
 
 
 def test_fdinfo_line_keeps_an_ownerless_lock():
-    assert parse_proc_lock("1: OFDLCK ADVISORY  WRITE -1 fe:01:2049 120 120") == Lock(None, True, 120, 120)
+    assert parse_proc_lock("1: OFDLCK ADVISORY  WRITE -1 fe:01:2049 120 120") == Lock(
+        None, True, 120, 120, True
+    )

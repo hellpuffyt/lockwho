@@ -1,11 +1,13 @@
 """Command line: one look, or a watch that times each lock."""
 
 import argparse
+import io
 import json
 import os
 import signal
 import sys
 import time
+import traceback
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -14,11 +16,11 @@ if sys.platform not in ("linux", "darwin"):
 
 from lockwho import __version__
 from lockwho.kernel import command_line
-from lockwho.sqlite import MEANING, DatabaseError, look
+from lockwho.sqlite import MEANING, DatabaseError, connections, describe, look
 
 RED, YELLOW, GREEN, DIM = "31;1", "33;1", "32", "2"
 STRONG = {"EXCLUSIVE", "PENDING", "RESERVED", "WAL-RECOVER", "WAL-WRITE"}
-UNKNOWN = "the kernel does not say which process (see docs/limits.md)"
+UNKNOWN = "the kernel does not say which process, or how many (see docs/limits.md)"
 
 
 class Hold(NamedTuple):
@@ -55,7 +57,8 @@ def process_label(pid: int | None, command: str | None) -> str:
 
 def one_look(path: str, as_json: bool) -> int:
     snapshot = look(path)
-    commands = {pid: command_line(pid) if pid else None for pid in snapshot.holders}
+    idle = sorted(connections(path) - snapshot.holders.keys(), key=lambda pid: pid or 0)
+    commands = {pid: command_line(pid) if pid else None for pid in [*snapshot.holders, *idle]}
     if as_json:
         holders = [
             {
@@ -67,19 +70,29 @@ def one_look(path: str, as_json: bool) -> int:
             for pid, names in snapshot.holders.items()
         ]
         mode = "wal" if snapshot.wal else "rollback"
-        print(json.dumps({"database": path, "journal": mode, "locked": bool(holders), "holders": holders}))
+        report = {"database": path, "journal": mode, "locked": bool(holders), "holders": holders}
+        report["idle"] = [{"pid": pid, "command": commands[pid]} for pid in idle]
+        print(json.dumps(report))
         return int(bool(holders))
 
     mode = "WAL" if snapshot.wal else "rollback journal"
     if not snapshot.holders:
-        print(f"{printable(path)} ({mode}): {paint('no lock held right now', GREEN)}")
+        print(f"{printable(path)} ({mode}): {paint('no transaction holds a lock right now', GREEN)}")
         print("If the error comes and goes, run `lockwho --watch` and repeat what failed.")
+        if idle:
+            print(
+                "\nIdle WAL connections. They block only a change of journal mode and exclusive locking mode:"
+            )
+            for pid in idle:
+                print(f"  {process_label(pid, commands[pid])}")
         return 0
     count = len(snapshot.holders)
-    print(f"{printable(path)} ({mode}): {paint(f'locked by {count} process' + 'es' * (count > 1), RED)}\n")
+    least = "at least " if None in snapshot.holders else ""
+    summary = f"locked by {least}{count} process" + "es" * (count > 1)
+    print(f"{printable(path)} ({mode}): {paint(summary, RED)}\n")
     for pid, names in snapshot.holders.items():
         print(f"  {lock_label(names[0])}  {process_label(pid, commands[pid])}")
-        print(f"  {'':<14}  {paint(MEANING[names[0]][0], DIM)}")
+        print(f"  {'':<14}  {paint(describe(names), DIM)}")
     return 1
 
 
@@ -97,24 +110,25 @@ def watch(path: str, as_json: bool, interval: float, duration: float | None) -> 
                 record |= {"held_at_least_s": hold.seconds, "checks": hold.checks}
             print(json.dumps(record), flush=True)
             return
-        now = f"{datetime.now():%H:%M:%S.%f}"[:-3]
+        now = f"{datetime.now():%H:%M:%S.%f}"[:-5]
         if event == "seen":
             tail = process_label(pid, hold.command)
         else:
-            verb = "released" if event == "gone" else "still held"
+            still = "" if event == "gone" else "still held at the last look, "
             who = f"pid {pid}" if pid else "unknown process"
-            tail = f"{who}  {verb}, held at least {hold.seconds:.1f} s ({hold.checks} checks)"
-        print(f"{paint(now, DIM)}  {event:<5}  {lock_label(name)}  {tail}", flush=True)
+            tail = f"{who}  {still}held at least {hold.seconds:.1f} s"
+        print(f"{paint(now, DIM)}  {event}  {lock_label(name)}  {tail}", flush=True)
 
-    look(path)  # fail before the heading if the file cannot be examined
+    wal = look(path).wal  # fail before the heading if the file cannot be examined
     if not as_json:
         print(f"Watching {printable(path)} every {interval:g} s. Press Ctrl-C to stop.", flush=True)
     active: dict[tuple[int | None, str], Hold] = {}
     seen_any = False
-    start = time.monotonic()
+    failure = None
+    deadline = time.monotonic() + (duration or float("inf"))
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # report what is still held, then stop
     try:
-        while duration is None or time.monotonic() - start < duration:
+        while True:
             asked = time.monotonic()
             current = {(pid, name) for pid, names in look(path).holders.items() for name in names}
             answered = time.monotonic()
@@ -127,20 +141,29 @@ def watch(path: str, as_json: bool, interval: float, duration: float | None) -> 
                     active[key] = Hold(command_line(key[0]) if key[0] else None, answered, answered, 1)
                     seen_any = True
                     say("seen", *key, active[key])
-            time.sleep(interval)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(interval, remaining))
     except KeyboardInterrupt:
         pass
+    except DatabaseError as error:  # the file went away: report what was seen, then fail
+        failure = error
     for key, hold in active.items():
         say("held", *key, hold)
     if not as_json and not seen_any:
         print("No lock was seen. A lock shorter than the interval can be missed.")
+        if wal:
+            print("Idle WAL connections are not watched. Run lockwho without --watch to list them.")
+    if failure:
+        raise failure
     return int(seen_any)
 
 
 def positive(text: str) -> float:
     value = float(text)
-    if not 0 < value < float("inf"):
-        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    if not 0 < value <= 1e6:
+        raise argparse.ArgumentTypeError("must be more than 0 and at most 1000000 seconds")
     return value
 
 
@@ -159,10 +182,15 @@ def main() -> int:
     )
     parser.add_argument("--version", action="version", version=f"lockwho {__version__}")
     options = parser.parse_args()
+    if isinstance(sys.stdout, io.TextIOWrapper):  # a file name may not fit the terminal's encoding
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         if options.watch or options.duration:
             return watch(options.database, options.json, options.interval, options.duration)
         return one_look(options.database, options.json)
     except (DatabaseError, OSError) as error:
         print(f"lockwho: {printable(str(error))}", file=sys.stderr)
+        return 2
+    except Exception:  # Python would exit with 1, which means "locked" here
+        traceback.print_exc()
         return 2

@@ -30,6 +30,8 @@ MEANING = {
         ["checkpoints"],
     ),
 }
+# A FULL, RESTART or TRUNCATE checkpoint takes the write lock too, and then waits for readers.
+BLOCKING_CHECKPOINT = "running a blocking checkpoint; blocks writers, waits for readers"
 
 
 class DatabaseError(Exception):
@@ -62,13 +64,29 @@ def shm_locks(path: str) -> list[Lock]:
         return []
 
 
+def describe(names: list[str]) -> str:
+    """Say what the holder of these locks is doing."""
+    if {"WAL-WRITE", "WAL-CHECKPOINT"} <= set(names):
+        return BLOCKING_CHECKPOINT
+    return MEANING[names[0]][0]
+
+
+def connections(path: str) -> set[int | None]:
+    """Processes with an open WAL connection, idle ones included. Each keeps a lock on the database file."""
+    path = os.path.realpath(path)
+    try:
+        return {lock.pid for lock in locks_on(path, [SHARED])} if journal_is_wal(path) else set()
+    except OSError as error:
+        raise DatabaseError(f"cannot read the locks of {path}: {error.strerror}") from error
+
+
 def look(path: str) -> Snapshot:
     """Report who holds which SQLite lock at this moment."""
     path = os.path.realpath(path)  # SQLite puts -shm next to the file a symbolic link points to
     wal = journal_is_wal(path)
     found: set[tuple[int | None, str]] = set()
     try:
-        # Every WAL connection keeps SHARED, even when idle, so it says nothing there.
+        # Every WAL connection keeps SHARED, even when idle: see connections().
         for lock in locks_on(path, [PENDING, RESERVED, SHARED], shared=not wal):
             if lock.exclusive and lock.covers(*SHARED):
                 found.add((lock.pid, "EXCLUSIVE"))

@@ -18,7 +18,9 @@ def test_idle_connections_are_not_reported(tmp_path, connect, journal):
     create(first, journal)
     second.sql("select * from t")  # in WAL mode both now hold SHARED and the -shm "in use" lock
     assert holders(db) == {}
-    assert "no lock held right now" in lockwho(db).stdout
+    text = lockwho(db).stdout
+    assert "no transaction holds a lock right now" in text
+    assert (f"pid {second.pid}" in text) == (journal == "wal")
 
 
 def test_names_the_writer_that_blocks_a_second_writer(tmp_path, connect, journal):
@@ -163,7 +165,7 @@ def test_watch_reports_a_lock_that_is_still_held(tmp_path, connect):
     writer.sql("begin immediate")
     result = lockwho("--for", "0.5", db)
     assert result.returncode == 1
-    assert f"pid {writer.pid}  still held, held at least 0." in result.stdout
+    assert f"pid {writer.pid}  still held at the last look, held at least 0." in result.stdout
 
 
 def test_watch_without_a_lock(tmp_path, connect):
@@ -207,7 +209,9 @@ import fcntl, struct, sys
 file = open(sys.argv[1], "r+b")
 macos = sys.platform == "darwin"
 layout = "qqihh" if macos else "hhqqi4x"
-values = (120, 1, 0, fcntl.F_WRLCK, 0) if macos else (fcntl.F_WRLCK, 0, 120, 1, 0)
+start, length = int(sys.argv[2]), int(sys.argv[3])
+kind = fcntl.F_WRLCK if length == 1 else fcntl.F_RDLCK
+values = (start, length, 0, kind, 0) if macos else (kind, 0, start, length, 0)
 fcntl.fcntl(file, 90 if macos else 37, struct.pack(layout, *values))  # F_OFD_SETLK
 print("ready", flush=True)
 sys.stdin.read()
@@ -218,7 +222,7 @@ def test_lock_without_a_process_id(tmp_path, connect):
     """Open-file-description locks: Linux shows the holder in fdinfo, macOS does not say."""
     db = tmp_path / "app.db"
     create(connect(db), "wal")
-    command = [sys.executable, "-c", OFD_HOLDER, f"{db}-shm"]
+    command = [sys.executable, "-c", OFD_HOLDER, f"{db}-shm", "120", "1"]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
         assert holder.stdout.readline() == "ready\n"
         expected = None if sys.platform == "darwin" else holder.pid
@@ -238,3 +242,93 @@ def test_failed_read_then_write_is_shown_as_a_reader(tmp_path, connect):
     second.sql("insert into t values (2)")
     assert first.sql("insert into t values (3)") == BUSY
     assert holders(db) == {first.pid: ["WAL-READ"]}
+
+
+def test_unnamed_reader_next_to_a_named_one(tmp_path, connect):
+    db = tmp_path / "app.db"
+    writer, reader = connect(db), connect(db)
+    create(writer, "rollback")
+    command = [sys.executable, "-c", OFD_HOLDER, str(db), str(0x40000002), "510"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+        assert holder.stdout.readline() == "ready\n"
+        reader.sql("begin")
+        reader.sql("select * from t")
+        unnamed = None if sys.platform == "darwin" else holder.pid
+        assert holders(db) == {reader.pid: ["SHARED"], unnamed: ["SHARED"]}
+        assert ("at least 2 processes" in lockwho(db).stdout) == (unnamed is None)
+        holder.stdin.close()
+
+
+def test_idle_wal_connection_blocks_a_change_of_journal_mode(tmp_path, connect):
+    db = tmp_path / "app.db"
+    first, idle = connect(db), connect(db)
+    create(first, "wal")
+    idle.sql("select * from t")
+    assert first.sql("pragma journal_mode=delete") == BUSY
+    report = json.loads(lockwho("--json", db).stdout)
+    assert not report["locked"]
+    assert {process["pid"] for process in report["idle"]} == {first.pid, idle.pid}
+    idle.close()
+    assert first.sql("pragma journal_mode=delete") == [["delete"]]
+
+
+def test_checkpoint_that_waits_for_a_reader(tmp_path, connect):
+    db = tmp_path / "app.db"
+    checkpointer, reader, victim = connect(db), connect(db), connect(db)
+    create(checkpointer, "wal")
+    reader.sql("begin")
+    reader.sql("select * from t")
+    checkpointer.sql("insert into t values (2)")
+    checkpointer.sql("pragma busy_timeout=5000")
+    checkpointer.process.stdin.write("pragma wal_checkpoint(truncate)\n")
+    checkpointer.process.stdin.flush()
+    deadline = time.monotonic() + 4
+    while checkpointer.pid not in holders(db) and time.monotonic() < deadline:
+        pass
+    assert victim.sql("begin immediate") == BUSY
+    found = holders(db)
+    assert {"WAL-WRITE", "WAL-CHECKPOINT"} <= set(found[checkpointer.pid])
+    assert found[reader.pid] == ["WAL-READ"]
+    text = lockwho(db).stdout
+    assert "running a blocking checkpoint" in text
+    assert "write transaction" not in text
+    reader.sql("commit")
+    assert json.loads(checkpointer.process.stdout.readline())[0][0] == 0
+
+
+def test_last_wait_of_a_watch_is_cut_short(tmp_path, connect):
+    db = tmp_path / "app.db"
+    writer = connect(db)
+    create(writer, "rollback")
+    command = [sys.executable, "-m", "lockwho", "--json", "--for", "1.5", "--interval", "60", str(db)]
+    started = time.monotonic()
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as watcher:
+        time.sleep(0.8)  # after the first look
+        writer.sql("begin immediate")
+        assert watcher.wait(timeout=20) == 1  # the look at the end saw it
+        assert '"seen"' in watcher.stdout.read()
+    assert time.monotonic() - started < 10
+
+
+def test_watch_reports_what_it_saw_when_the_file_disappears(tmp_path, connect):
+    db = tmp_path / "app.db"
+    writer = connect(db)
+    create(writer, "rollback")
+    writer.sql("begin immediate")
+    command = [sys.executable, "-m", "lockwho", "--json", "--watch", str(db)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as watcher:
+        watcher.stdout.readline()
+        db.unlink()
+        out, error = watcher.communicate(timeout=10)
+    assert watcher.returncode == 2
+    assert '"held"' in out and "No such file" in error
+
+
+def test_a_crash_or_odd_argument_never_looks_like_a_lock(tmp_path, monkeypatch):
+    db = tmp_path / "é.db"
+    db.touch()
+    assert lockwho("--for", "1", "--interval", "1e10", db).returncode == 2
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    result = lockwho(db)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert "\\xe9.db" in result.stdout
