@@ -68,7 +68,8 @@ def look(path: str) -> Snapshot:
     wal = journal_is_wal(path)
     found: set[tuple[int | None, str]] = set()
     try:
-        for lock in locks_on(path, [PENDING, RESERVED, SHARED]):
+        # Every WAL connection keeps SHARED, even when idle, so it says nothing there.
+        for lock in locks_on(path, [PENDING, RESERVED, SHARED], shared=not wal):
             if lock.exclusive and lock.covers(*SHARED):
                 found.add((lock.pid, "EXCLUSIVE"))
             elif lock.exclusive:
@@ -77,7 +78,7 @@ def look(path: str) -> Snapshot:
                     for name, region in (("PENDING", PENDING), ("RESERVED", RESERVED))
                     if lock.covers(*region)
                 }
-            elif lock.covers(*SHARED) and not wal:  # every WAL connection keeps SHARED, even when idle
+            elif lock.covers(*SHARED):
                 found.add((lock.pid, "SHARED"))
         for lock in shm_locks(path + "-shm") if wal else []:
             if lock.exclusive:

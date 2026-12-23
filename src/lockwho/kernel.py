@@ -29,14 +29,14 @@ class Lock(NamedTuple):
         return self.start < start + length and start <= self.end
 
 
-def _query(fd: int, start: int, length: int, pid: int = 0) -> Lock | None:
-    """Return one lock that would stop us from write-locking the region, without locking it."""
+def _query(fd: int, start: int, length: int, kind: int, pid: int = 0) -> Lock | None:
+    """Return one lock that would stop us from taking a lock of this kind, without taking it."""
     if MACOS:
-        request = struct.pack(FLOCK, start, length, pid, fcntl.F_WRLCK, os.SEEK_SET)
+        request = struct.pack(FLOCK, start, length, pid, kind, os.SEEK_SET)
         reply = fcntl.fcntl(fd, F_GETLKPID if pid else fcntl.F_GETLK, request)
         found_start, found_length, owner, found, _ = struct.unpack(FLOCK, reply)
     else:
-        request = struct.pack(FLOCK, fcntl.F_WRLCK, os.SEEK_SET, start, length, 0)
+        request = struct.pack(FLOCK, kind, os.SEEK_SET, start, length, 0)
         found, _, found_start, found_length, owner = struct.unpack(
             FLOCK, fcntl.fcntl(fd, fcntl.F_GETLK, request)
         )
@@ -46,14 +46,15 @@ def _query(fd: int, start: int, length: int, pid: int = 0) -> Lock | None:
     return Lock(owner if owner > 0 else None, found == fcntl.F_WRLCK, found_start, end)
 
 
-def locks_on(path: str, regions: Sequence[tuple[int, int]]) -> list[Lock]:
-    """List the locks that touch the given (start, length) regions of a file."""
+def locks_on(path: str, regions: Sequence[tuple[int, int]], shared: bool = True) -> list[Lock]:
+    """List the locks that touch the given (start, length) regions of a file, with or without shared ones."""
+    kind = fcntl.F_WRLCK if shared else fcntl.F_RDLCK  # a read lock conflicts with exclusive locks only
     fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     try:
-        first = [lock for region in regions if (lock := _query(fd, *region))]
+        first = [lock for region in regions if (lock := _query(fd, *region, kind))]
         if not first:
             return []
-        found = set(_all_macos(fd, regions) if MACOS else _all_linux(os.fstat(fd)))
+        found = set(_all_macos(fd, regions, kind) if MACOS else _all_linux(os.fstat(fd)))
     finally:
         os.close(fd)
     for lock in first:
@@ -62,17 +63,21 @@ def locks_on(path: str, regions: Sequence[tuple[int, int]]) -> list[Lock]:
             other.pid and other.exclusive == lock.exclusive and other.covers(lock.start, 1) for other in found
         ):
             found.add(lock)
-    return [lock for lock in found if any(lock.covers(*region) for region in regions)]
+    return [
+        lock
+        for lock in found
+        if (shared or lock.exclusive) and any(lock.covers(*region) for region in regions)
+    ]
 
 
-def _all_macos(fd: int, regions: Sequence[tuple[int, int]]) -> Iterator[Lock]:
+def _all_macos(fd: int, regions: Sequence[tuple[int, int]], kind: int) -> Iterator[Lock]:
     libc = ctypes.CDLL(None, use_errno=True)
     buffer = (ctypes.c_int * (libc.proc_listallpids(None, 0) + 512))()
     count = libc.proc_listallpids(buffer, ctypes.sizeof(buffer))
     for pid in buffer[: max(count, 0)]:
         if pid > 0:
             for region in regions:
-                if lock := _query(fd, *region, pid):
+                if lock := _query(fd, *region, kind, pid):
                     yield lock._replace(pid=pid)
 
 
