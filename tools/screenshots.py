@@ -116,7 +116,7 @@ def main():
 
     for name, lines in shots.items():
         text = "\n".join(lines)
-        assert "pid " in text and "/Users/" not in text and "/private/" not in text, text
+        assert "pid " in text and str(Path.home()) not in text and tempfile.gettempdir() not in text, text
         for theme in THEMES:
             draw(lines, IMAGES / f"{name}-{theme}.png", theme)
     draw(shots["writer"], IMAGES / "social-preview.png", "dark", scale=1.55, size=(1280, 640))
