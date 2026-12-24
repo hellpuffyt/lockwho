@@ -124,7 +124,7 @@ Results after these changes. The numbers in section 4 are from before them.
 macOS, Python 3.10.21   35 passed in 6.56s
 macOS, Python 3.12.14   35 passed in 6.60s
 macOS, Python 3.14.7    35 passed in 7.42s
-Linux                   not run yet on this version
+Linux, Alpine 3.20      35 passed as an ordinary user, 34 passed and 1 skipped as root (tmpfs)
 ```
 
 The reviewer's random test was run again on macOS: four connections run random statements, and after each one
